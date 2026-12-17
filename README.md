@@ -31,8 +31,6 @@ wrangler secret put ODOO_STAGE_REVIEW       # optional
 wrangler secret put ODOO_STAGE_CANCELED     # optional
 wrangler secret put ODOO_USER_MAPPING       # optional
 wrangler secret put ODOO_DEFAULT_USER_ID          # optional
-wrangler secret put ODOO_CF_ACCESS_CLIENT_ID       # optional (Cloudflare Access service token)
-wrangler secret put ODOO_CF_ACCESS_CLIENT_SECRET   # optional (Cloudflare Access service token)
 wrangler secret put SENTRY_DSN                     # optional
 ```
 
@@ -50,11 +48,8 @@ wrangler secret put SENTRY_DSN                     # optional
 | `ODOO_STAGE_CANCELED` | Optional: Stage when PR closed without merge (e.g., `Canceled`) |
 | `ODOO_USER_MAPPING` | Optional: JSON mapping GitHub email → Odoo email (see below) |
 | `ODOO_DEFAULT_USER_ID` | Optional: Fallback Odoo user ID when no mapping found |
-| `ODOO_CF_ACCESS_CLIENT_ID` | Optional: Cloudflare Access service token client ID for protected Odoo |
-| `ODOO_CF_ACCESS_CLIENT_SECRET` | Optional: Cloudflare Access service token client secret for protected Odoo |
 | `SENTRY_DSN` | Optional: Send errors and processing warnings to Sentry |
 
-If `ODOO_URL` is protected by Cloudflare Access, set both `ODOO_CF_ACCESS_CLIENT_ID` and `ODOO_CF_ACCESS_CLIENT_SECRET`. Without these, requests may be redirected to Access login and webhook processing will fail with a clear redirect/non-JSON error.
 
 ### 2b. Create Odoo service account with Vodoo (recommended)
 
@@ -86,6 +81,33 @@ pnpm deploy
 ```
 
 Subsequent releases only require `pnpm deploy`. The deployment registers `ghoodoo` as the consumer of `ghoodoo-events`.
+
+### Private access with a Workers VPC service
+
+The required `ODOO` Fetcher binding routes all Odoo calls through the configured HTTP VPC service. A missing binding fails with a configuration error. Keep `ODOO_URL` as the public HTTPS address for links and the Host header. Transport uses HTTP, sets `X-Forwarded-Proto: https`, and rejects redirects. Authentication stays JSON-RPC; public Odoo transport is not supported.
+
+The committed config uses the Tooling VPC service, queues, and `ghoodoo.makespan.net` custom domain; workers.dev is disabled. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through the secure environment. Set dashboard vars and secrets before production traffic. `keep_vars` preserves existing variables, but does not copy values between accounts.
+
+**Read-only proof:** create ignored `wrangler.probe.local.jsonc` with the same compatibility settings and VPC binding, `name: "ghoodoo-vpc-probe"`, and `main: "tools/vpc-probe.ts"`. Omit queues, routes, and observability. Put `ODOO_URL`, `ODOO_DATABASE`, `ODOO_USERNAME`, and `ODOO_API_KEY` in ignored `.dev.vars`. Remote dev does not reuse deployed secrets. Supply `ODOO_API_KEY` separately. The preview uploads local secrets to Cloudflare for the session; do not share its URL or start a tunnel.
+
+```bash
+pnpm exec wrangler dev --remote --config wrangler.probe.local.jsonc --ip 127.0.0.1 --inspector-ip 127.0.0.1 --port 8789
+# In another terminal; expect health=200 and authenticatedRead=ok:
+curl --fail-with-body http://127.0.0.1:8789/probe
+```
+
+The probe checks `/web/health` and an authenticated `res.users` read through the production adapter. Stop remote dev after the proof. Use locked Wrangler 4.133.0:
+
+```bash
+pnpm exec wrangler versions list
+pnpm exec wrangler deploy
+pnpm exec wrangler tail --format json
+pnpm exec wrangler rollback PREVIOUS_VERSION_ID --message "Restore previous version"
+```
+
+Confirm `GitHub event processed` logs without `Queued GitHub event failed`, expected task effects, and an empty DLQ. Deployments do not purge queues. Pending/retried messages use the active consumer; in-flight work can finish on the previous version. Delivery remains at-least-once. Rollback does not undo Odoo writes or acknowledgements, copy cross-account queues, or restore a GitHub webhook URL/secret. A new account has no prior version to roll back to.
+
+The deploy token needs account **Workers Scripts: Edit**, **Queues: Edit**, **Connectivity Directory Bind**, and **Workers Tail: Read** for tail. Custom domains additionally need zone **Workers Routes: Edit** and **Zone: Read** for the target zone. No VPC Admin permission is needed. See [VPC permissions](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#permission-errors) and [development secrets](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets).
 
 ### 4. Configure GitHub webhook
 

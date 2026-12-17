@@ -1,5 +1,6 @@
 import { type FetchLike, NetworkError, type OdooProtocol, OdooClient as VodooClient } from "vodoo";
 import type { OdooMessageSubtype, OdooStage, OdooTask, OdooUser } from "./types.js";
+import { fetchOdooVpc } from "./vpc.js";
 
 // Stage can be specified by ID (number) or name (string)
 export type StageRef = number | string;
@@ -22,9 +23,8 @@ export interface OdooConfig {
 	stages: StageConfig;
 	userMapping?: UserMapping; // Optional: GitHub email -> Odoo email
 	defaultUserId?: number; // Optional: fallback user ID for posting messages
-	accessClientId?: string; // Optional: Cloudflare Access service token client ID
-	accessClientSecret?: string; // Optional: Cloudflare Access service token client secret
 	protocol?: OdooProtocol;
+	service: Pick<Fetcher, "fetch">;
 }
 
 export interface DeliveryEffect {
@@ -52,10 +52,10 @@ export class OdooClient {
 	constructor(config: OdooConfig) {
 		this.config = config;
 
-		const headers: Record<string, string> = {};
-		if (config.accessClientId && config.accessClientSecret) {
-			headers["CF-Access-Client-Id"] = config.accessClientId;
-			headers["CF-Access-Client-Secret"] = config.accessClientSecret;
+		if (!config.service?.fetch) {
+			throw new Error(
+				"Missing required ODOO VPC service binding. Configure vpc_services before processing events.",
+			);
 		}
 
 		this.client = new VodooClient(
@@ -66,7 +66,6 @@ export class OdooClient {
 				password: config.apiKey,
 				defaultUserId: config.defaultUserId,
 				retry: { maxRetries: 5 },
-				headers,
 			},
 			{
 				// Preserve the existing Worker's legacy transport by default while
@@ -78,16 +77,13 @@ export class OdooClient {
 	}
 
 	private readonly fetchWithDiagnostics: FetchLike = async (input, init) => {
-		const response = await globalThis.fetch(input, { ...init, redirect: "manual" });
+		const response = await fetchOdooVpc(this.config.service, this.config.url, input, init);
 
 		if (response.status >= 300 && response.status < 400) {
 			const location = response.headers.get("location") ?? "(unknown location)";
 			const compactLocation = this.toPreview(location, 220);
-			const isAccessLoginRedirect =
-				location.includes("cloudflareaccess.com") || location.includes("/cdn-cgi/access/login");
-			const hint = isAccessLoginRedirect
-				? "Cloudflare Access login redirect detected. Configure ODOO_CF_ACCESS_CLIENT_ID and ODOO_CF_ACCESS_CLIENT_SECRET (service token), or allow this Worker in Access policy."
-				: "Unexpected redirect from Odoo endpoint.";
+			const hint =
+				"Unexpected redirect through ODOO VPC service. Check the HTTP service and canonical Host configuration; redirects are not followed.";
 			return this.diagnosticErrorResponse(
 				input,
 				`Odoo request redirected (HTTP ${response.status}) to ${compactLocation}. ${hint}`,

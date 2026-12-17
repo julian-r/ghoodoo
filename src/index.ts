@@ -15,6 +15,7 @@ export interface GhoodooEnv extends Cloudflare.Env {
 	GITHUB_EVENTS_QUEUE: Queue<GitHubEventMessage>;
 	GITHUB_WEBHOOK_SECRET: string;
 	GITHUB_TOKEN?: string;
+	ODOO: Fetcher;
 	ODOO_URL: string;
 	ODOO_DATABASE: string;
 	ODOO_USERNAME: string;
@@ -25,8 +26,6 @@ export interface GhoodooEnv extends Cloudflare.Env {
 	ODOO_STAGE_CANCELED?: string;
 	ODOO_USER_MAPPING?: string;
 	ODOO_DEFAULT_USER_ID?: string;
-	ODOO_CF_ACCESS_CLIENT_ID?: string;
-	ODOO_CF_ACCESS_CLIENT_SECRET?: string;
 	SENTRY_DSN?: string;
 	SENTRY_ENVIRONMENT?: string;
 	SENTRY_RELEASE?: string;
@@ -88,28 +87,9 @@ function parseUserMapping(
 }
 
 function createOdooClient(env: GhoodooEnv, eventType: string, deliveryId: string): OdooClient {
-	const hasAccessClientId = Boolean(env.ODOO_CF_ACCESS_CLIENT_ID);
-	const hasAccessClientSecret = Boolean(env.ODOO_CF_ACCESS_CLIENT_SECRET);
-	if (hasAccessClientId !== hasAccessClientSecret) {
-		console.warn(
-			JSON.stringify({
-				message:
-					"Incomplete Cloudflare Access config: both ODOO_CF_ACCESS_CLIENT_ID and ODOO_CF_ACCESS_CLIENT_SECRET must be set",
-				eventType,
-				deliveryId,
-			}),
-		);
-		Sentry.captureMessage("Incomplete Cloudflare Access config", {
-			level: "warning",
-			tags: {
-				github_event_type: eventType,
-				github_delivery_id: deliveryId,
-			},
-		});
-	}
-
 	return new OdooClient({
 		url: env.ODOO_URL,
+		service: env.ODOO,
 		database: env.ODOO_DATABASE,
 		username: env.ODOO_USERNAME,
 		apiKey: env.ODOO_API_KEY,
@@ -125,10 +105,6 @@ function createOdooClient(env: GhoodooEnv, eventType: string, deliveryId: string
 		defaultUserId: env.ODOO_DEFAULT_USER_ID
 			? Number.parseInt(env.ODOO_DEFAULT_USER_ID, 10)
 			: undefined,
-		accessClientId:
-			hasAccessClientId && hasAccessClientSecret ? env.ODOO_CF_ACCESS_CLIENT_ID : undefined,
-		accessClientSecret:
-			hasAccessClientId && hasAccessClientSecret ? env.ODOO_CF_ACCESS_CLIENT_SECRET : undefined,
 	});
 }
 

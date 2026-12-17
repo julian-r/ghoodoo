@@ -9,3 +9,6 @@ dist
 .env.*.local
 
 .DS_Store
+.wrangler/
+wrangler.local.jsonc
+wrangler.probe.local.jsonc

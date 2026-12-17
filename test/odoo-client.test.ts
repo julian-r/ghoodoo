@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OdooClient, type OdooConfig } from "../src/odoo/client.js";
+import { fakeFetch, fakeOdoo } from "./fixtures/odoo-fetcher.js";
 
 const baseConfig: OdooConfig = {
+	service: fakeOdoo,
 	url: "https://odoo.example.com",
 	database: "test_db",
 	username: "bot@example.com",
@@ -18,7 +20,7 @@ const authResponse = { result: 42 };
 
 function mockFetch(responses: Array<{ result?: unknown; error?: { message: string } }>) {
 	let callIndex = 0;
-	return vi.spyOn(global, "fetch").mockImplementation(async () => {
+	return vi.spyOn(fakeFetch, "fetch").mockImplementation(async () => {
 		const response = responses[callIndex++] || responses[responses.length - 1];
 		return new Response(
 			JSON.stringify({
@@ -433,7 +435,7 @@ describe("OdooClient", () => {
 	describe("retry logic", () => {
 		it("retries on 5xx errors", async () => {
 			let callCount = 0;
-			fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockImplementation(async () => {
 				callCount++;
 				// First call is auth
 				if (callCount === 1) {
@@ -459,7 +461,7 @@ describe("OdooClient", () => {
 
 		it("retries on 429 rate limit", async () => {
 			let callCount = 0;
-			fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockImplementation(async () => {
 				callCount++;
 				// First call is auth
 				if (callCount === 1) {
@@ -485,7 +487,7 @@ describe("OdooClient", () => {
 
 		it("throws after max retries", async () => {
 			let callCount = 0;
-			fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockImplementation(async () => {
 				callCount++;
 				// First call is auth
 				if (callCount === 1) {
@@ -502,63 +504,41 @@ describe("OdooClient", () => {
 		}, 30000);
 	});
 
-	describe("Cloudflare Access diagnostics", () => {
-		it("sends Cloudflare Access service token headers when configured", async () => {
-			const config: OdooConfig = {
-				...baseConfig,
-				accessClientId: "access-client-id",
-				accessClientSecret: "access-client-secret",
-			};
-			fetchSpy = mockFetch([authResponse, { result: [{ id: 123, name: "Task" }] }]);
-
-			const client = new OdooClient(config);
-			await client.getTask(123);
-
-			const authHeaders = new Headers((fetchSpy.mock.calls[0][1] as RequestInit).headers);
-			expect(authHeaders.get("CF-Access-Client-Id")).toBe("access-client-id");
-			expect(authHeaders.get("CF-Access-Client-Secret")).toBe("access-client-secret");
-
-			const rpcHeaders = new Headers((fetchSpy.mock.calls[1][1] as RequestInit).headers);
-			expect(rpcHeaders.get("CF-Access-Client-Id")).toBe("access-client-id");
-			expect(rpcHeaders.get("CF-Access-Client-Secret")).toBe("access-client-secret");
-		});
-
-		it("throws a clear error on Access login redirects", async () => {
-			fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+	describe("Odoo transport diagnostics", () => {
+		it("throws a clear error on Odoo redirects", async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockResolvedValue(
 				new Response("", {
 					status: 302,
 					headers: {
-						Location:
-							"https://makespan.cloudflareaccess.com/cdn-cgi/access/login/odoo.makespan.com?foo=bar",
+						Location: "https://odoo.example.com/login",
 					},
 				}),
 			);
 
 			const client = new OdooClient(baseConfig);
 			await expect(client.getTask(123)).rejects.toThrow(
-				"Cloudflare Access login redirect detected",
+				"Unexpected redirect through ODOO VPC service",
 			);
 		});
 
-		it("rejects Access redirects under explicit JSON-2", async () => {
-			fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+		it("rejects Odoo redirects under explicit JSON-2", async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockResolvedValue(
 				new Response("", {
 					status: 302,
 					headers: {
-						Location:
-							"https://makespan.cloudflareaccess.com/cdn-cgi/access/login/odoo.makespan.com",
+						Location: "https://odoo.example.com/login",
 					},
 				}),
 			);
 			const client = new OdooClient({ ...baseConfig, protocol: "json2" });
 
 			await expect(client.getTask(123)).rejects.toThrow(
-				"Cloudflare Access login redirect detected",
+				"Unexpected redirect through ODOO VPC service",
 			);
 		});
 
 		it("rejects non-JSON responses under explicit JSON-2", async () => {
-			fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockResolvedValue(
 				new Response("<!DOCTYPE html><html><body>Access login</body></html>", {
 					status: 200,
 					headers: { "Content-Type": "text/html" },
@@ -569,26 +549,25 @@ describe("OdooClient", () => {
 			await expect(client.getTask(123)).rejects.toThrow("returned non-JSON response");
 		});
 
-		it("rejects persistent Access redirects after auto falls back to JSON-RPC", async () => {
-			fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+		it("rejects persistent Odoo redirects after auto falls back to JSON-RPC", async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockResolvedValue(
 				new Response("", {
 					status: 302,
 					headers: {
-						Location:
-							"https://makespan.cloudflareaccess.com/cdn-cgi/access/login/odoo.makespan.com",
+						Location: "https://odoo.example.com/login",
 					},
 				}),
 			);
 			const client = new OdooClient({ ...baseConfig, protocol: "auto" });
 
 			await expect(client.getTask(123)).rejects.toThrow(
-				"Cloudflare Access login redirect detected",
+				"Unexpected redirect through ODOO VPC service",
 			);
 			expect(fetchSpy).toHaveBeenCalledTimes(2);
 		});
 
 		it("rejects persistent non-JSON responses after auto falls back to JSON-RPC", async () => {
-			fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockResolvedValue(
 				new Response("<!DOCTYPE html><html><body>Access login</body></html>", {
 					status: 200,
 					headers: { "Content-Type": "text/html" },
@@ -602,7 +581,7 @@ describe("OdooClient", () => {
 
 		it("throws a clear error when HTML is returned instead of JSON", async () => {
 			let callCount = 0;
-			fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async () => {
+			fetchSpy = vi.spyOn(fakeFetch, "fetch").mockImplementation(async () => {
 				callCount++;
 				if (callCount === 1) {
 					return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 42 }), {
