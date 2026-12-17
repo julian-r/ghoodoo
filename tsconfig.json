@@ -12,6 +12,6 @@
 		"resolveJsonModule": true,
 		"isolatedModules": true
 	},
-	"include": ["worker-configuration.d.ts", "src/**/*", "test/**/*"],
+	"include": ["worker-configuration.d.ts", "src/**/*", "test/**/*", "tools/**/*.ts"],
 	"exclude": ["node_modules"]
 }

@@ -6,6 +6,7 @@ import {
 	handleQueue,
 	handleWebhook,
 } from "../src/index.js";
+import { fakeFetch, fakeOdoo } from "./fixtures/odoo-fetcher.js";
 
 const sentryMocks = vi.hoisted(() => ({
 	captureException: vi.fn((_error: unknown, _context?: unknown) => "event-id"),
@@ -42,6 +43,7 @@ const queueBinding = {
 } as unknown as Queue;
 
 const testEnv: Env = {
+	ODOO: fakeOdoo,
 	GITHUB_EVENTS_QUEUE: queueBinding,
 	GITHUB_WEBHOOK_SECRET: "test-secret",
 	ODOO_URL: "https://odoo.example.com",
@@ -103,7 +105,7 @@ async function webhookRequest(eventType: string, body: string): Promise<Request>
 
 function mockOdooResponses(responses: unknown[]): ReturnType<typeof vi.spyOn> {
 	let callIndex = 0;
-	return vi.spyOn(global, "fetch").mockImplementation(async (url) => {
+	return vi.spyOn(fakeFetch, "fetch").mockImplementation(async (url) => {
 		if (typeof url === "string" && url.includes("odoo.example.com")) {
 			const response = responses[callIndex++] ?? responses.at(-1);
 			return Response.json({ jsonrpc: "2.0", id: callIndex, result: response });
@@ -394,7 +396,7 @@ describe("Worker integration", () => {
 			async (action, merged, stage) => {
 				const writes: Array<[number[], Record<string, unknown>]> = [];
 				const notes: Array<Record<string, unknown>> = [];
-				vi.spyOn(global, "fetch").mockImplementation(async (_url, init) => {
+				vi.spyOn(fakeFetch, "fetch").mockImplementation(async (_url, init) => {
 					const request = JSON.parse(String(init?.body));
 					const args = request.params.args;
 					let result: unknown;

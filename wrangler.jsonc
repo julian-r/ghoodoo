@@ -5,6 +5,11 @@
 	"compatibility_date": "2024-11-01",
 	"compatibility_flags": ["nodejs_compat"],
 	"keep_vars": true,
+	"workers_dev": false,
+	"routes": [{ "pattern": "ghoodoo.makespan.net", "custom_domain": true }],
+	"vpc_services": [
+		{ "binding": "ODOO", "service_id": "01a28360-8ecd-72d2-aea6-b190010ee9bc", "remote": true }
+	],
 	"queues": {
 		"producers": [
 			{
